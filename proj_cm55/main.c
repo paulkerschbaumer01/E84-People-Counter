@@ -49,9 +49,7 @@
 #include "xensiv_bgt60trxx_platform.h"
 #include "radar_settings.h"
 #include "cy_scb_spi.h"
-#include <time.h>
-
-
+#include "xensiv_radar_presence.h"
 #include "cy_syslib.h"
 #include "cy_systick.h"
 
@@ -122,6 +120,15 @@ mtb_hal_spi_t CYBSP_SPI_CONTROLLER_hal_obj;
 cy_stc_sysint_t irq_cfg;
 
 static volatile bool data_available = false;
+
+/*******************************************************************************
+ * Radar Presence Context & Frame Buffer
+ *******************************************************************************/
+static xensiv_radar_presence_handle_t presence_handle = NULL;
+
+__attribute__((section(".cy_socmem_data"), used))
+static float32_t presence_frame_buf[RING_BUFFER_SIZE];
+
 /*******************************************************************************
  * Preset configuration variables and structs.
  *******************************************************************************/
@@ -147,10 +154,11 @@ enum spi_state sp_state = IDLE;
 
 static void load_presets(void);
 static void spi_set_data_width(CySCB_Type *base, uint32_t data_width);
-
+static cy_rslt_t radar_presence_init(void);
+static void radar_presence_event_cb(xensiv_radar_presence_handle_t handle,
+                                    const xensiv_radar_presence_event_t *event,
+                                    void *data);
 static void cm55_ml_deepcraft_task(void);
-
-#define RING_BUFFER_SIZE 0x00010000 /* 64k samples */
 
 /*******************************************************************************
  * Types
@@ -166,6 +174,73 @@ typedef struct
 } dev_bgt60trxx_t;
 
 __attribute__((section(".cy_socmem_data"), used)) dev_bgt60trxx_t radar = {0};
+
+/*******************************************************************************
+ * Function Name: radar_presence_event_cb
+ ********************************************************************************
+ * Summary:
+ *   Callback invoked by the XENSIV Radar Presence library when presence state
+ *   changes (macro presence, micro presence, or absence).
+ *******************************************************************************/
+static void radar_presence_event_cb(xensiv_radar_presence_handle_t handle,
+                                    const xensiv_radar_presence_event_t *event,
+                                    void *data)
+{
+  (void)handle;
+  (void)data;
+
+  if (event == NULL)
+  {
+    return;
+  }
+
+  const char *state_str = "UNKNOWN";
+  switch (event->state)
+  {
+    case XENSIV_RADAR_PRESENCE_STATE_MACRO_PRESENCE:
+      state_str = "MACRO_PRESENCE";
+      break;
+    case XENSIV_RADAR_PRESENCE_STATE_MICRO_PRESENCE:
+      state_str = "MICRO_PRESENCE";
+      break;
+    case XENSIV_RADAR_PRESENCE_STATE_ABSENCE:
+      state_str = "ABSENCE";
+      break;
+    default:
+      break;
+  }
+
+  printf("[%ld ms] Presence event: %s, range_bin=%ld\r\n",
+         (uint32_t)event->timestamp,
+         state_str,
+         event->range_bin);
+}
+
+/*******************************************************************************
+ * Function Name: radar_presence_init
+ ********************************************************************************
+ * Summary:
+ *   Initializes configuration and allocates memory for XENSIV Radar Presence.
+ *******************************************************************************/
+static cy_rslt_t radar_presence_init(void)
+{
+  xensiv_radar_presence_config_t presence_cfg;
+  xensiv_radar_presence_init_config(&presence_cfg);
+
+  /* Align chirp sample count and bandwidth with active radar preset */
+  presence_cfg.num_samples_per_chirp = (int16_t)radar_configs.samples_per_chirp;
+  presence_cfg.bandwidth = (float32_t)(radar_configs.end_freq - radar_configs.start_freq);
+
+  int32_t status = xensiv_radar_presence_alloc(&presence_handle, &presence_cfg);
+  if (status != XENSIV_RADAR_PRESENCE_OK)
+  {
+    printf("Radar presence alloc failed with code: %d\r\n", status);
+    return CY_RSLT_TYPE_ERROR;
+  }
+
+  xensiv_radar_presence_set_callback(presence_handle, radar_presence_event_cb, NULL);
+  return CY_RSLT_SUCCESS;
+}
 
 /*******************************************************************************
  * Function Name: mSPI_Interrupt
@@ -210,8 +285,8 @@ static uint32_t timeNow = 0;
  * Function Name: radar_data_process
  ********************************************************************************
  * Summary:
- * This function processes the radar sensor data and feeds the data to DEEPCRAFT
- * pre-processor model and returns the results.
+ * This function processes the radar sensor data and feeds complete frames
+ * into xensiv_radar_presence_process_frame().
  *
  * Parameters:
  *  void
@@ -310,9 +385,9 @@ cy_rslt_t radar_data_process(void)
     radar.have_data = false;
 
     /*********************************************************************************
-    **  Data copying is now made as a 32-bit data copying to reduce the number of
-    **  clock cycles needed.
-    */
+     **  Data copying is now made as a 32-bit data copying to reduce the number of
+     **  clock cycles needed.
+     */
     ring32 = (uint32_t *)bgt60_tensor_ring; /* This will point to a 32k buffer. */
     fifo_size_32 = radar_configs.fifo_int_level >> 1;
 
@@ -328,22 +403,53 @@ cy_rslt_t radar_data_process(void)
   
 
     uint64_t cnt1 = 0, cnt2 = 0;
-    while (bgt60_ring_level >= radar_configs.num_samples_per_frame) // when we have a full frame -> print over uart
+    while (bgt60_ring_level >= radar_configs.num_samples_per_frame)
     {
-      for (int i = 0; i < radar_configs.num_samples_per_frame; i += 1)
+      int frame_samples = radar_configs.num_samples_per_frame;
+      if (frame_samples > (int)RING_BUFFER_SIZE)
       {
-        //printf("%u\n", bgt60_tensor_ring[bgt60_ring_next_to_read]);
+        frame_samples = (int)RING_BUFFER_SIZE;
+      }
+
+      for (int i = 0; i < radar_configs.num_samples_per_frame; i++)
+      {
+        uint16_t raw_sample = bgt60_tensor_ring[bgt60_ring_next_to_read];
+        if (i < frame_samples)
+        {
+          /* Convert 12-bit unsigned ADC sample [0..4095] to normalized float32_t */
+          presence_frame_buf[i] = (float32_t)raw_sample / 4095.0f;
+        }
         bgt60_ring_level -= 1;
         bgt60_ring_next_to_read++;
         bgt60_ring_next_to_read &= RING_BUFFER_MASK;
         cnt1++;
       }
+
+      if (presence_handle != NULL)
+      {
+        uint32_t now_ms = millis_now();
+        int32_t presence_rc = xensiv_radar_presence_process_frame(
+            presence_handle,
+            presence_frame_buf,
+            (XENSIV_RADAR_PRESENCE_TIMESTAMP)now_ms);
+        if (presence_rc != XENSIV_RADAR_PRESENCE_OK)
+        {
+          printf("xensiv_radar_presence_process_frame error: %d\r\n", presence_rc);
+        }
+      }
+
       cnt2++;
     }
 
-    printf("Cnt1: %ld, cnt2: %ld, samples per frame: %d, time since last read: %d\n", cnt1, cnt2, radar_configs.num_samples_per_frame, millis_now()-timeNow);
-    timeNow = millis_now();
-
+    if (cnt2 > 0U)
+    {
+      //printf("Cnt1: %llu, cnt2: %llu, samples per frame: %d, time since last read: %d\r\n",
+      //       (unsigned long long)cnt1,
+      //       (unsigned long long)cnt2,
+      //       radar_configs.num_samples_per_frame,
+      //       millis_now() - timeNow);
+      timeNow = millis_now();
+    }
   }
   return 0;
 }
@@ -488,17 +594,17 @@ static void spi_set_data_width(CySCB_Type *base, uint32_t data_width)
  * See radar_settings.h for information of the sources of radar settings.
  *
  *******************************************************************************/
-static void load_presets()
+static void load_presets(void)
 {
-  radar_configs.start_freq = P1_XENSIV_BGT60TRXX_CONF_START_FREQ_HZ;
-  radar_configs.end_freq = P1_XENSIV_BGT60TRXX_CONF_END_FREQ_HZ;
-  radar_configs.samples_per_chirp = P1_XENSIV_BGT60TRXX_CONF_NUM_SAMPLES_PER_CHIRP;
-  radar_configs.chirps_per_frame = P1_XENSIV_BGT60TRXX_CONF_NUM_CHIRPS_PER_FRAME;
-  radar_configs.rx_antennas = P1_XENSIV_BGT60TRXX_CONF_NUM_RX_ANTENNAS;
-  radar_configs.tx_antennas = P1_XENSIV_BGT60TRXX_CONF_NUM_TX_ANTENNAS;
-  radar_configs.sample_rate = P1_XENSIV_BGT60TRXX_CONF_SAMPLE_RATE;
-  radar_configs.chirp_repetition_time = P1_XENSIV_BGT60TRXX_CONF_CHIRP_REPETITION_TIME_S;
-  radar_configs.frame_repetition_time = P1_XENSIV_BGT60TRXX_CONF_FRAME_REPETITION_TIME_S;
+  radar_configs.start_freq = P2_XENSIV_BGT60TRXX_CONF_START_FREQ_HZ;
+  radar_configs.end_freq = P2_XENSIV_BGT60TRXX_CONF_END_FREQ_HZ;
+  radar_configs.samples_per_chirp = P2_XENSIV_BGT60TRXX_CONF_NUM_SAMPLES_PER_CHIRP;
+  radar_configs.chirps_per_frame = P2_XENSIV_BGT60TRXX_CONF_NUM_CHIRPS_PER_FRAME;
+  radar_configs.rx_antennas = P2_XENSIV_BGT60TRXX_CONF_NUM_RX_ANTENNAS;
+  radar_configs.tx_antennas = P2_XENSIV_BGT60TRXX_CONF_NUM_TX_ANTENNAS;
+  radar_configs.sample_rate = P2_XENSIV_BGT60TRXX_CONF_SAMPLE_RATE;
+  radar_configs.chirp_repetition_time = P2_XENSIV_BGT60TRXX_CONF_CHIRP_REPETITION_TIME_S;
+  radar_configs.frame_repetition_time = P2_XENSIV_BGT60TRXX_CONF_FRAME_REPETITION_TIME_S;
 
   radar_configs.frame_rate = (int)(0.5 + 1.0 / radar_configs.frame_repetition_time);
   radar_configs.num_samples_per_frame =
@@ -517,15 +623,7 @@ static void load_presets()
  ********************************************************************************
  * Summary:
  * This is the main function for CM55 CPU. It initializes BSP, radar, SPI and the
- * ML model. It reads data from radar sensor continuously, processes it within
- * the model and displays the output.
- *
- * Parameters:
- *  void
- *
- * Return:
- *  int
- *
+ * radar presence processor, then continuously reads and processes radar frames.
  *******************************************************************************/
 int main(void)
 {
@@ -550,21 +648,17 @@ int main(void)
  * Function Name: system_init
  ********************************************************************************
  * Summary:
- *  Initializes the neural network based on the DEEPCRAFT model and the
- *  DEEPCRAFT pre-processor and initializes the Radar sensor.
- *
- * Parameters:
- *  None
- *
- * Returns:
- *  The status of the initialization.
- *
+ *  Initializes the Radar sensor and the radar presence detection context.
  *******************************************************************************/
 static cy_rslt_t system_init(void)
 {
   cy_rslt_t result;
 
   result = radar_init();
+  if (CY_RSLT_SUCCESS == result)
+  {
+    result = radar_presence_init();
+  }
 
   /* ANSI ESC sequence for clear screen */
   printf("\x1b[2J\x1b[;H\x1b[?25l;");
