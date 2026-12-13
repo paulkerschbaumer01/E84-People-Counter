@@ -81,7 +81,7 @@ VFP_SELECT+=
 #
 # NOTE: Includes and defines should use the INCLUDES and DEFINES variable
 # above.
-CFLAGS+=
+CFLAGS+=-flax-vector-conversions
 
 # Additional / custom C++ compiler flags.
 #

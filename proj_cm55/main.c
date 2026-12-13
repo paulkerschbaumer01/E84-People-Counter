@@ -36,7 +36,13 @@
 * thereof can reasonably be expected to result in personal injury.
 *******************************************************************************/
 
+#include <arm_mve_types.h>
+//#include <cmath>
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
+#include "complex_math_functions.h"
+#include "cy_syslib.h"
 #include "cybsp.h"
 #include "retarget_io_init.h"
 #include <stdio.h>
@@ -49,6 +55,10 @@
 #include "xensiv_bgt60trxx_platform.h"
 #include "radar_settings.h"
 #include "cy_scb_spi.h"
+
+#include "ifx_sensor_dsp.h"
+//custom
+// #include "COMPONENT_CMSIS_DSP/Include/dsp/transform_functions.h"
 
 /*******************************************************************************
 * Macros
@@ -127,6 +137,13 @@ static void spi_set_data_width(CySCB_Type* base, uint32_t data_width);
 static void cm55_ml_deepcraft_task(void);
 
 #define RING_BUFFER_SIZE 0x00010000 /* 64k samples */
+
+/* ------------------------------------------------------------------
+* Global variables for FFT
+* ------------------------------------------------------------------- */
+float32_t* radar_f32;
+cfloat32_t* range; //pointer to array after first fft
+cfloat32_t* doppler; //pointer to array after second fft
 
 /*******************************************************************************
 * Types
@@ -244,7 +261,6 @@ cy_rslt_t radar_data_process(void)
                 sp_state = BURST_PENDING;
             }
             break;
-
         case BURST_PENDING:
 
             words_a_24 = radar_configs.fifo_int_level & 0xFFFFFFC0;
@@ -300,19 +316,32 @@ cy_rslt_t radar_data_process(void)
             bgt60_ring_next_to_write&=RING_BUFFER_MASK32;
         }
 
-
-        while ( bgt60_ring_level >= radar_configs.num_samples_per_frame ) //when we have a full frame -> print over uart
+        while ( bgt60_ring_level >= radar_configs.num_samples_per_frame ) //when we have a full frame
         {
             //printf("\nRadar Frame:\n");
             for ( int i=0; i < radar_configs.num_samples_per_frame; i+=1 )
             {
-                if(i == 0) {
-                    printf("%u\n", bgt60_tensor_ring[bgt60_ring_next_to_read]);
+                //debug print over uart
+                // if(i == 0) {
+                //     printf("%u\n", bgt60_tensor_ring[bgt60_ring_next_to_read]);
+                // }
+
+                //only read data of first antenna
+                if(i % 3 == 0){
+                    radar_f32[i] = (float32_t) bgt60_tensor_ring[bgt60_ring_next_to_read];
                 }
+
                 bgt60_ring_level-=1;
                 bgt60_ring_next_to_read++;
                 bgt60_ring_next_to_read&=RING_BUFFER_MASK;
             }
+
+            int32_t status1 = ifx_range_fft_f32(radar_f32, range, true, NULL, radar_configs.samples_per_chirp, radar_configs.chirps_per_frame);
+            int32_t status2 = ifx_doppler_cfft_f32(range, doppler, true, NULL, radar_configs.samples_per_chirp/2, radar_configs.chirps_per_frame);
+            arm_cmplx_mag_f32((float32_t*)doppler, radar_f32, radar_configs.num_samples_per_frame);
+
+            printf("status1: %d, status2: %d\n", status1, status2);
+
 
         }
     }
@@ -545,6 +574,10 @@ static cy_rslt_t system_init(void)
     cy_rslt_t result;
 
     result = radar_init();
+
+    radar_f32 = calloc(radar_configs.num_samples_per_frame, sizeof(float32_t));
+    range = calloc(radar_configs.num_samples_per_frame, sizeof(cfloat32_t)); //TODO: MOVE TO FASTER MEMORY
+    doppler = calloc(radar_configs.num_samples_per_frame, sizeof(cfloat32_t));
 
     /* ANSI ESC sequence for clear screen */
     printf("\x1b[2J\x1b[;H\x1b[?25l;");
