@@ -48,6 +48,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <float.h>
+#include <sys/_intsup.h>
 #include "mtb_hal.h"
 #include "cybsp.h"
 #include "retarget_io_init.h"
@@ -144,6 +145,7 @@ static void cm55_ml_deepcraft_task(void);
 float32_t* radar_f32;
 cfloat32_t* range; //pointer to array after first fft
 cfloat32_t* doppler; //pointer to array after second fft
+int output_cnt = 0;
 
 /*******************************************************************************
 * Types
@@ -318,7 +320,8 @@ cy_rslt_t radar_data_process(void)
 
         while ( bgt60_ring_level >= radar_configs.num_samples_per_frame ) //when we have a full frame
         {
-            //printf("\nRadar Frame:\n");
+            //reading out the frame from the ring buffer
+            int j = 0;
             for ( int i=0; i < radar_configs.num_samples_per_frame; i+=1 )
             {
                 //debug print over uart
@@ -326,9 +329,10 @@ cy_rslt_t radar_data_process(void)
                 //     printf("%u\n", bgt60_tensor_ring[bgt60_ring_next_to_read]);
                 // }
 
-                //only read data of first antenna
-                if(i % 3 == 0){
-                    radar_f32[i] = (float32_t) bgt60_tensor_ring[bgt60_ring_next_to_read];
+                //only read data of first antenna for now
+                if(i % radar_configs.rx_antennas == 0){
+                    radar_f32[j] = (float32_t) bgt60_tensor_ring[bgt60_ring_next_to_read];
+                    j++;
                 }
 
                 bgt60_ring_level-=1;
@@ -336,12 +340,25 @@ cy_rslt_t radar_data_process(void)
                 bgt60_ring_next_to_read&=RING_BUFFER_MASK;
             }
 
+            //processing
             int32_t status1 = ifx_range_fft_f32(radar_f32, range, true, NULL, radar_configs.samples_per_chirp, radar_configs.chirps_per_frame);
             int32_t status2 = ifx_doppler_cfft_f32(range, doppler, true, NULL, radar_configs.samples_per_chirp/2, radar_configs.chirps_per_frame);
-            arm_cmplx_mag_f32((float32_t*)doppler, radar_f32, radar_configs.num_samples_per_frame);
+            arm_cmplx_mag_f32((float32_t*)doppler, radar_f32, radar_configs.samples_per_chirp/2*radar_configs.chirps_per_frame);
+            
+            //printing takes too long with this uart => stop recording while printing
+            xensiv_bgt60trxx_start_frame(&radar.bgt60_obj.dev, false);
+                
+            //output data
+            // printf("status1: %d, status2: %d\n", status1, status2); //ft status
+            printf("\n\nNEWFRAME:\n");
+            for(int k=0; k < radar_configs.samples_per_chirp/2*radar_configs.chirps_per_frame; k++){
+                printf("%.1f ", radar_f32[k]);
+                if (k % (radar_configs.samples_per_chirp/2) == 0)
+                    printf("\n");
+            }
 
-            printf("status1: %d, status2: %d\n", status1, status2);
-
+            //reenable radar sensor
+            xensiv_bgt60trxx_start_frame(&radar.bgt60_obj.dev, true);
 
         }
     }
