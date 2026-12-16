@@ -52,6 +52,7 @@
 #include "xensiv_radar_presence.h"
 #include "cy_syslib.h"
 #include "cy_systick.h"
+#include "xensiv_radar_presence.h"
 
 static volatile uint32_t g_ms_ticks = 0U;
 
@@ -128,6 +129,12 @@ static xensiv_radar_presence_handle_t presence_handle = NULL;
 
 __attribute__((section(".cy_socmem_data"), used))
 static float32_t presence_frame_buf[RING_BUFFER_SIZE];
+__attribute__((section(".cy_socmem_data"), used))
+float32_t rx0[DEFAULT_FIFO_SETTING / 3];
+__attribute__((section(".cy_socmem_data"), used))
+float32_t rx1[DEFAULT_FIFO_SETTING / 3];
+__attribute__((section(".cy_socmem_data"), used))
+float32_t rx2[DEFAULT_FIFO_SETTING / 3];
 
 /*******************************************************************************
  * Preset configuration variables and structs.
@@ -280,6 +287,7 @@ void xensiv_bgt60trxx_interrupt_handler(void)
 }
 
 static uint32_t timeNow = 0;
+static int cnt_runs = 0;
 
 /*******************************************************************************
  * Function Name: radar_data_process
@@ -383,6 +391,8 @@ cy_rslt_t radar_data_process(void)
   if (sp_state == FIFO_READ_DONE)
   {
     radar.have_data = false;
+    cnt_runs++;
+
 
     /*********************************************************************************
      **  Data copying is now made as a 32-bit data copying to reduce the number of
@@ -398,11 +408,8 @@ cy_rslt_t radar_data_process(void)
       bgt60_ring_next_to_write++;
       bgt60_ring_next_to_write &= RING_BUFFER_MASK32;
     }
-
-    
-  
-
-    uint64_t cnt1 = 0, cnt2 = 0;
+    printf("cnt run: %d\n", cnt_runs);
+    uint32_t cnt1 = 0, cnt2 = 0;
     while (bgt60_ring_level >= radar_configs.num_samples_per_frame)
     {
       int frame_samples = radar_configs.num_samples_per_frame;
@@ -410,20 +417,64 @@ cy_rslt_t radar_data_process(void)
       {
         frame_samples = (int)RING_BUFFER_SIZE;
       }
+      uint16_t min0, min1, min2, max0, max1, max2;
+      uint16_t max = bgt60_tensor_ring[bgt60_ring_next_to_read];
+      uint32_t sum0, sum1, sum2;
+
+      min0 = min1 = min2 = 20000;
+      max0 = max1 = max2 = 0;
+      sum0 = sum1 = sum2 = 0;
+
+      uint32_t store = 0;
 
       for (int i = 0; i < radar_configs.num_samples_per_frame; i++)
       {
         uint16_t raw_sample = bgt60_tensor_ring[bgt60_ring_next_to_read];
+        float32_t sample32 = (float32_t)raw_sample / 4095.0f;
+
+        //printf("sample%d - %.2f\n", i, sample32);
         if (i < frame_samples)
         {
+          if(store % 3 == 0)
+          {
+            rx0[(int)(i / 3)] = sample32;
+            sum0 += raw_sample;
+            if(raw_sample < min0)
+              min0 = raw_sample;
+            if(raw_sample > max0)
+              max0 = raw_sample;
+          }
+          else if(store % 3 == 1)
+          {
+            rx1[(int) (i / 3)] = sample32;
+            sum1 += raw_sample;
+            if(raw_sample < min1)
+              min1 = raw_sample;
+            if(raw_sample > max1)
+              max1 = raw_sample;
+          }
+          else
+          {
+            rx2[(int) (i / 3)] = sample32;
+            sum2 += raw_sample;
+            if(raw_sample < min2)
+              min2 = raw_sample;
+            if(raw_sample > max2)
+              max2 = raw_sample;
+          }
+          store++;
+
           /* Convert 12-bit unsigned ADC sample [0..4095] to normalized float32_t */
-          presence_frame_buf[i] = (float32_t)raw_sample / 4095.0f;
+          presence_frame_buf[i] = sample32;
         }
         bgt60_ring_level -= 1;
         bgt60_ring_next_to_read++;
         bgt60_ring_next_to_read &= RING_BUFFER_MASK;
         cnt1++;
       }
+
+      printf("Frame: count = %ld | min0 = %ld | max0 = %ld | mean0 = %.2f | min1 = %ld | max1 = %ld | mean1 = %.2f | min2 = %ld | max2 = %ld | mean2 = %.2f\n", cnt1, min0, max0, (float32_t)(sum0 / cnt1), min1, max1, (float32_t)(sum1 / cnt1), min2, max2, (float32_t)(sum2 / cnt1));
+      
 
       if (presence_handle != NULL)
       {
@@ -441,15 +492,7 @@ cy_rslt_t radar_data_process(void)
       cnt2++;
     }
 
-    if (cnt2 > 0U)
-    {
-      //printf("Cnt1: %llu, cnt2: %llu, samples per frame: %d, time since last read: %d\r\n",
-      //       (unsigned long long)cnt1,
-      //       (unsigned long long)cnt2,
-      //       radar_configs.num_samples_per_frame,
-      //       millis_now() - timeNow);
-      timeNow = millis_now();
-    }
+    //printf("cnt1: %ld, cnt2: %ld, %.5f\n", cnt1, cnt2, presence_frame_buf[0]);
   }
   return 0;
 }
@@ -596,15 +639,15 @@ static void spi_set_data_width(CySCB_Type *base, uint32_t data_width)
  *******************************************************************************/
 static void load_presets(void)
 {
-  radar_configs.start_freq = P2_XENSIV_BGT60TRXX_CONF_START_FREQ_HZ;
-  radar_configs.end_freq = P2_XENSIV_BGT60TRXX_CONF_END_FREQ_HZ;
-  radar_configs.samples_per_chirp = P2_XENSIV_BGT60TRXX_CONF_NUM_SAMPLES_PER_CHIRP;
-  radar_configs.chirps_per_frame = P2_XENSIV_BGT60TRXX_CONF_NUM_CHIRPS_PER_FRAME;
-  radar_configs.rx_antennas = P2_XENSIV_BGT60TRXX_CONF_NUM_RX_ANTENNAS;
-  radar_configs.tx_antennas = P2_XENSIV_BGT60TRXX_CONF_NUM_TX_ANTENNAS;
-  radar_configs.sample_rate = P2_XENSIV_BGT60TRXX_CONF_SAMPLE_RATE;
-  radar_configs.chirp_repetition_time = P2_XENSIV_BGT60TRXX_CONF_CHIRP_REPETITION_TIME_S;
-  radar_configs.frame_repetition_time = P2_XENSIV_BGT60TRXX_CONF_FRAME_REPETITION_TIME_S;
+  radar_configs.start_freq = P1_XENSIV_BGT60TRXX_CONF_START_FREQ_HZ;
+  radar_configs.end_freq = P1_XENSIV_BGT60TRXX_CONF_END_FREQ_HZ;
+  radar_configs.samples_per_chirp = P1_XENSIV_BGT60TRXX_CONF_NUM_SAMPLES_PER_CHIRP;
+  radar_configs.chirps_per_frame = P1_XENSIV_BGT60TRXX_CONF_NUM_CHIRPS_PER_FRAME;
+  radar_configs.rx_antennas = P1_XENSIV_BGT60TRXX_CONF_NUM_RX_ANTENNAS;
+  radar_configs.tx_antennas = P1_XENSIV_BGT60TRXX_CONF_NUM_TX_ANTENNAS;
+  radar_configs.sample_rate = P1_XENSIV_BGT60TRXX_CONF_SAMPLE_RATE;
+  radar_configs.chirp_repetition_time = P1_XENSIV_BGT60TRXX_CONF_CHIRP_REPETITION_TIME_S;
+  radar_configs.frame_repetition_time = P1_XENSIV_BGT60TRXX_CONF_FRAME_REPETITION_TIME_S;
 
   radar_configs.frame_rate = (int)(0.5 + 1.0 / radar_configs.frame_repetition_time);
   radar_configs.num_samples_per_frame =
