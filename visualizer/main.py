@@ -15,7 +15,7 @@ USE_DB = True    # True = dB scale (20*log10), False = linear magnitude
 VMIN = 50.0      # Fixed lower color limit (use ~0.0 if USE_DB = False)
 VMAX = 95.0      # Fixed upper color limit (use ~20000.0 if USE_DB = False)
 
-ROWS = 32        # Range bins (samples_per_chirp / 2)
+ROWS = 64        # Range bins (samples_per_chirp / 2)
 COLS = 32        # Doppler bins (chirps_per_frame)
 TOTAL_BINS = ROWS * COLS
 

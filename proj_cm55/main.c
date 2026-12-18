@@ -58,6 +58,7 @@
 #include "cy_scb_spi.h"
 
 #include "ifx_sensor_dsp.h"
+#include "processing.h"
 //custom
 // #include "COMPONENT_CMSIS_DSP/Include/dsp/transform_functions.h"
 
@@ -78,7 +79,7 @@
 #endif
 
 /* These sizes and masks must be aligned. */
-#define DEFAULT_FIFO_SETTING                            6144
+#define DEFAULT_FIFO_SETTING                            16384
 
 #define RING_BUFFER_MASK                                0x0000FFFF
 #define RING_BUFFER_MASK32                              0x00007FFF /* Mask for 32-bits */
@@ -101,6 +102,81 @@ uint32_t* ring32;
 int bgt60_ring_next_to_write = 0;
 int bgt60_ring_next_to_read = 0;
 int bgt60_ring_level=0;
+
+
+// Configure theres values in Infineon Radar Fusion GUI, export values as txt file, paste it into register_encoder.py
+// Run the script and replace the output with this array
+// ATTENTION! Don't forget to change the corresponding DEFINES in radar_settings.h!
+uint32_t register_list_p1[] = {
+    0x011e8270UL,  /* MAIN (0x00) */
+    0x030a0210UL,  /* ADC0 (0x01) */
+    0x09e967fdUL,  /* PACR1 (0x04) */
+    0x0b0805b4UL,  /* PACR2 (0x05) */
+    0x0d1027ffUL,  /* SFCTL (0x06) */
+    0x0f010f00UL,  /* SADC_CTRL (0x07) */
+    0x11000000UL,  /* CSP_I_0 (0x08) */
+    0x13000000UL,  /* CSP_I_1 (0x09) */
+    0x15000000UL,  /* CSP_I_2 (0x0a) */
+    0x17000be0UL,  /* CSCI (0x0b) */
+    0x19000000UL,  /* CSP_D_0 (0x0c) */
+    0x1b000000UL,  /* CSP_D_1 (0x0d) */
+    0x1d000000UL,  /* CSP_D_2 (0x0e) */
+    0x1f000b60UL,  /* CSCDS (0x0f) */
+    0x2113cc51UL,  /* CS1_U_0 (0x10) */
+    0x236ff41fUL,  /* CS1_U_1 (0x11) */
+    0x25704210UL,  /* CS1_U_2 (0x12) */
+    0x2d000490UL,  /* CS1 (0x16) */
+    0x2f13fc51UL,  /* CS2_U_0 (0x17) */
+    0x317ff41fUL,  /* CS2_U_1 (0x18) */
+    0x33701ce7UL,  /* CS2_U_2 (0x19) */
+    0x3b000480UL,  /* CS2 (0x1d) */
+    0x3d13fc51UL,  /* CS3_U_0 (0x1e) */
+    0x3f7ff41fUL,  /* CS3_U_1 (0x1f) */
+    0x41701ce7UL,  /* CS3_U_2 (0x20) */
+    0x49000480UL,  /* CS3 (0x24) */
+    0x4b13fc51UL,  /* CS4_U_0 (0x25) */
+    0x4d7ff41fUL,  /* CS4_U_1 (0x26) */
+    0x4f701ce7UL,  /* CS4_U_2 (0x27) */
+    0x57000480UL,  /* CS4 (0x2b) */
+    0x5911be0eUL,  /* CCR0 (0x2c) */
+    0x5b567c0aUL,  /* CCR1 (0x2d) */
+    0x5d01f000UL,  /* CCR2 (0x2e) */
+    0x5f787e1eUL,  /* CCR3 (0x2f) */
+    0x61c1ed32UL,  /* PLL1_0 (0x30) */
+    0x630001d5UL,  /* PLL1_1 (0x31) */
+    0x65000532UL,  /* PLL1_2 (0x32) */
+    0x67000100UL,  /* PLL1_3 (0x33) */
+    0x69000000UL,  /* PLL1_4 (0x34) */
+    0x6b000000UL,  /* PLL1_5 (0x35) */
+    0x6d000000UL,  /* PLL1_6 (0x36) */
+    0x6f3b3d10UL,  /* PLL1_7 (0x37) */
+    0x71a2a850UL,  /* PLL2_0 (0x38) */
+    0x73000c88UL,  /* PLL2_1 (0x39) */
+    0x75000172UL,  /* PLL2_2 (0x3a) */
+    0x77000040UL,  /* PLL2_3 (0x3b) */
+    0x79000000UL,  /* PLL2_4 (0x3c) */
+    0x7b000000UL,  /* PLL2_5 (0x3d) */
+    0x7d000000UL,  /* PLL2_6 (0x3e) */
+    0x7f000100UL,  /* PLL2_7 (0x3f) */
+    0x81a2a850UL,  /* PLL3_0 (0x40) */
+    0x83000c88UL,  /* PLL3_1 (0x41) */
+    0x85000172UL,  /* PLL3_2 (0x42) */
+    0x87000040UL,  /* PLL3_3 (0x43) */
+    0x89000000UL,  /* PLL3_4 (0x44) */
+    0x8b000000UL,  /* PLL3_5 (0x45) */
+    0x8d000000UL,  /* PLL3_6 (0x46) */
+    0x8f000100UL,  /* PLL3_7 (0x47) */
+    0x91a2a850UL,  /* PLL4_0 (0x48) */
+    0x93000c88UL,  /* PLL4_1 (0x49) */
+    0x95000172UL,  /* PLL4_2 (0x4a) */
+    0x97000040UL,  /* PLL4_3 (0x4b) */
+    0x99000000UL,  /* PLL4_4 (0x4c) */
+    0x9b000000UL,  /* PLL4_5 (0x4d) */
+    0x9d000000UL,  /* PLL4_6 (0x4e) */
+    0x9f000100UL,  /* PLL4_7 (0x4f) */
+    0xad000000UL,  /* RFT1 (0x56) */
+    0xb7000000UL,  /* SDFT0 (0x5b) */
+};
 
 
 cy_stc_scb_spi_context_t SPI_context;
@@ -142,9 +218,10 @@ static void cm55_ml_deepcraft_task(void);
 /* ------------------------------------------------------------------
 * Global variables for FFT
 * ------------------------------------------------------------------- */
-float32_t* radar_f32;
-cfloat32_t* range; //pointer to array after first fft
-cfloat32_t* doppler; //pointer to array after second fft
+float32_t* radar_rx2_f32;
+float32_t* radar_rx3_f32;
+
+
 int output_cnt = 0;
 
 /*******************************************************************************
@@ -198,6 +275,11 @@ void xensiv_bgt60trxx_interrupt_handler(void)
     Cy_GPIO_ClearInterrupt(CYBSP_RADAR_INT_PORT, CYBSP_RADAR_INT_NUM);
     NVIC_ClearPendingIRQ(irq_cfg.intrSrc);
 }
+
+
+
+
+
 
 /*******************************************************************************
 * Function Name: radar_data_process
@@ -321,7 +403,7 @@ cy_rslt_t radar_data_process(void)
         while ( bgt60_ring_level >= radar_configs.num_samples_per_frame ) //when we have a full frame
         {
             //reading out the frame from the ring buffer
-            int j = 0;
+            int j2 = 0, j3 = 0;
             for ( int i=0; i < radar_configs.num_samples_per_frame; i+=1 )
             {
                 //debug print over uart
@@ -331,8 +413,13 @@ cy_rslt_t radar_data_process(void)
 
                 //only read data of first antenna for now
                 if(i % radar_configs.rx_antennas == 0){
-                    radar_f32[j] = (float32_t) bgt60_tensor_ring[bgt60_ring_next_to_read];
-                    j++;
+                    radar_rx2_f32[j2] = (float32_t) bgt60_tensor_ring[bgt60_ring_next_to_read];
+                    j2++;
+                }
+                else
+                {
+                    radar_rx3_f32[j3] = (float32_t) bgt60_tensor_ring[bgt60_ring_next_to_read];
+                    j3++;
                 }
 
                 bgt60_ring_level-=1;
@@ -340,25 +427,8 @@ cy_rslt_t radar_data_process(void)
                 bgt60_ring_next_to_read&=RING_BUFFER_MASK;
             }
 
-            //processing
-            int32_t status1 = ifx_range_fft_f32(radar_f32, range, true, NULL, radar_configs.samples_per_chirp, radar_configs.chirps_per_frame);
-            int32_t status2 = ifx_doppler_cfft_f32(range, doppler, true, NULL, radar_configs.samples_per_chirp/2, radar_configs.chirps_per_frame);
-            arm_cmplx_mag_f32((float32_t*)doppler, radar_f32, radar_configs.samples_per_chirp/2*radar_configs.chirps_per_frame);
+            process_radar(NULL, radar_rx2_f32, radar_rx3_f32, radar_configs);
             
-            //printing takes too long with this uart => stop recording while printing
-            xensiv_bgt60trxx_start_frame(&radar.bgt60_obj.dev, false);
-                
-            //output data
-            // printf("status1: %d, status2: %d\n", status1, status2); //ft status
-            printf("\n\nNEWFRAME:\n");
-            for(int k=0; k < radar_configs.samples_per_chirp/2*radar_configs.chirps_per_frame; k++){
-                printf("%.1f ", radar_f32[k]);
-                if (k % (radar_configs.samples_per_chirp/2) == 0)
-                    printf("\n");
-            }
-
-            //reenable radar sensor
-            xensiv_bgt60trxx_start_frame(&radar.bgt60_obj.dev, true);
 
         }
     }
@@ -592,9 +662,10 @@ static cy_rslt_t system_init(void)
 
     result = radar_init();
 
-    radar_f32 = calloc(radar_configs.num_samples_per_frame, sizeof(float32_t));
-    range = calloc(radar_configs.num_samples_per_frame, sizeof(cfloat32_t)); //TODO: MOVE TO FASTER MEMORY
-    doppler = calloc(radar_configs.num_samples_per_frame, sizeof(cfloat32_t));
+    radar_rx2_f32 = calloc(radar_configs.num_samples_per_frame, sizeof(float32_t));
+    radar_rx3_f32 = calloc(radar_configs.num_samples_per_frame, sizeof(float32_t));
+    
+    processing_init(radar_configs);
 
     /* ANSI ESC sequence for clear screen */
     printf("\x1b[2J\x1b[;H\x1b[?25l;");
