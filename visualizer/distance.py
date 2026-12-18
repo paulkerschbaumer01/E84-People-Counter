@@ -22,8 +22,8 @@ ROWS = 64            # Range bins (samples_per_chirp / 2)
 COLS = 32            # Doppler bins (chirps_per_frame)
 TOTAL_BINS = ROWS * COLS
 
-HISTORY_SIZE = 10     # Number of recent motion readings to show
-MAX_DISTANCE = 5   # Meters; used to scale the live distance bar
+HISTORY_SIZE = 10    # Number of recent motion readings to show
+MAX_DISTANCE = 5.0   # Meters; used to scale the live distance bar
 PRINT_MOTION = False # Set True to also echo motion lines to the console
 
 DISTANCE_RE = re.compile(r"motion\s+at\s+distance\s+([+-]?\d+(?:\.\d+)?)", re.IGNORECASE)
@@ -67,6 +67,43 @@ class MotionTracker:
         return f"{header}\n{bar_line}\n\nRecent History:\n{hist_block}"
 
 
+class SparseFrameReader:
+    def __init__(self, rows: int = ROWS, cols: int = COLS) -> None:
+        self.rows = rows
+        self.cols = cols
+        self.total_bins = rows * cols
+        self.buf = np.zeros(self.total_bins, dtype=np.float32)
+        self.in_frame = False
+
+    def feed_line(self, line: str) -> np.ndarray | None:
+        if line.startswith("NEWFRAME:"):
+            self.buf.fill(0.0)
+            self.in_frame = True
+            return None
+
+        if not self.in_frame:
+            return None
+
+        if line == "ENDFRAME":
+            self.in_frame = False
+            frame = self.buf.reshape(self.rows, self.cols)
+            return np.fft.fftshift(frame, axes=1)
+
+        for token in line.split():
+            if ":" not in token:
+                continue
+            idx_str, val_str = token.split(":", 1)
+            try:
+                idx = int(idx_str)
+                val = float(val_str)
+            except ValueError:
+                continue
+            if 0 <= idx < self.total_bins:
+                self.buf[idx] = val
+
+        return None
+
+
 def find_port(requested: str | None) -> str:
     ports = list(list_ports.comports())
     print("Available serial ports:")
@@ -83,22 +120,18 @@ def find_port(requested: str | None) -> str:
     return ports[0].device
 
 
-def poll_serial(ser: serial.Serial, tracker: MotionTracker) -> np.ndarray | None:
+def poll_serial(
+    ser: serial.Serial, tracker: MotionTracker, frame_reader: SparseFrameReader
+) -> np.ndarray | None:
     """
-    Non-blocking-style short-timeout serial reader that updates `tracker`
-    for any `motion at distance <val>` lines seen, and returns a shifted
-    Range-Doppler frame whenever a full `NEWFRAME:` block arrives.
+    Short-timeout serial reader that updates `tracker` for any `motion at distance <val>`
+    lines seen, and returns a shifted Range-Doppler frame when `ENDFRAME` arrives.
     """
-    values: list[float] = []
-    in_frame = False
-
     deadline = time.monotonic() + 0.05
     while time.monotonic() < deadline:
         raw = ser.readline()
         if not raw:
-            if not in_frame:
-                return None
-            continue
+            return None
 
         line = raw.decode("utf-8", errors="ignore").strip()
         if not line:
@@ -107,21 +140,9 @@ def poll_serial(ser: serial.Serial, tracker: MotionTracker) -> np.ndarray | None
         if tracker.record_line(line):
             continue
 
-        if line.startswith("NEWFRAME:"):
-            values.clear()
-            in_frame = True
-            continue
-
-        if in_frame:
-            for token in line.split():
-                try:
-                    values.append(float(token))
-                except ValueError:
-                    pass
-
-            if len(values) >= TOTAL_BINS:
-                frame = np.array(values[:TOTAL_BINS], dtype=np.float32).reshape(ROWS, COLS)
-                return np.fft.fftshift(frame, axes=1)
+        frame = frame_reader.feed_line(line)
+        if frame is not None:
+            return frame
 
     return None
 
@@ -131,6 +152,7 @@ def main() -> None:
     print(f"Opening {port} at {BAUD} baud (scale: {VMIN} to {VMAX})...")
     ser = serial.Serial(port, BAUD, timeout=0.05)
     tracker = MotionTracker(maxlen=HISTORY_SIZE)
+    frame_reader = SparseFrameReader(rows=ROWS, cols=COLS)
 
     plt.ion()
     fig, (ax_im, ax_info) = plt.subplots(
@@ -177,7 +199,7 @@ def main() -> None:
             prev_latest = tracker.latest
             prev_len = len(tracker.history)
 
-            rd = poll_serial(ser, tracker)
+            rd = poll_serial(ser, tracker, frame_reader)
             if rd is not None:
                 disp = 20.0 * np.log10(rd + 1.0) if USE_DB else rd
                 im.set_data(disp)

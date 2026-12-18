@@ -47,7 +47,7 @@ static void compute_positions(struct radar_config radar_configs, float32_t* rada
   const uint32_t n_range = radar_configs.samples_per_chirp / 2U;
   const uint32_t n_doppler = radar_configs.chirps_per_frame;
   const float delta_r = 3.0e8f / (2.0f * (P1_XENSIV_BGT60TRXX_CONF_END_FREQ_HZ - P1_XENSIV_BGT60TRXX_CONF_START_FREQ_HZ)); /* 0.0375 m for 4 GHz */
-  const float thresh = 2000.0f; /* tune to your magnitude scale */
+  const float thresh = 700.0f; /* tune to your magnitude scale */
 
   const float c = 3.0e8f;
   const float f_center = 0.5f * (P1_XENSIV_BGT60TRXX_CONF_START_FREQ_HZ + P1_XENSIV_BGT60TRXX_CONF_END_FREQ_HZ);
@@ -109,6 +109,7 @@ static void compute_positions(struct radar_config radar_configs, float32_t* rada
 // ATTENTION! radar_rxN are initialized and written in the calling function, might be NULL if not used!!!
 void process_radar(float32_t* radar_rx1, float32_t* radar_rx2_f32, float32_t* radar_rx3_f32, struct radar_config radar_configs)
 {
+  printf("Start Proc\n");
   subtract_chirp_mean_f32(radar_rx2_f32, radar_configs.samples_per_chirp, radar_configs.chirps_per_frame);
   subtract_chirp_mean_f32(radar_rx3_f32, radar_configs.samples_per_chirp, radar_configs.chirps_per_frame);
 
@@ -125,14 +126,19 @@ void process_radar(float32_t* radar_rx1, float32_t* radar_rx2_f32, float32_t* ra
   arm_cmplx_mag_f32((float32_t*)doppler3, radar_rx3_f32, radar_configs.samples_per_chirp/2*radar_configs.chirps_per_frame);
 
 #if 0
-  // print raw distance and lateral velocity profile (compatible with main.py in visualizer folder) 
+  #define THRESHOLD 1000U  // Tune to your noise floor (linear magnitude)
+
+  const int total_bins = (radar_configs.samples_per_chirp / 2) * radar_configs.chirps_per_frame;
   printf("\n\nNEWFRAME:\n");
-  for(int k=0; k < radar_configs.samples_per_chirp/2*radar_configs.chirps_per_frame; k++){
-      printf("%d ", (uint16_t) radar_rx2_f32[k]);
-      if (k % (radar_configs.samples_per_chirp/2) == 0)
-          printf("\n");
+  for (int k = 0; k < total_bins; k++) {
+      uint16_t val = (uint16_t)radar_rx2_f32[k];
+      if (val > THRESHOLD) {
+          printf("%d:%u\n", k, (unsigned)val);
+      }
   }
+  printf("ENDFRAME\n");
 #endif
+
 
   // doppler2 and doppler3 arrays are global (static) arrays -> are already available in the function
   compute_positions(radar_configs, radar_rx2_f32);

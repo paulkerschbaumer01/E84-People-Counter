@@ -79,7 +79,7 @@
 #endif
 
 /* These sizes and masks must be aligned. */
-#define DEFAULT_FIFO_SETTING                            12288
+#define DEFAULT_FIFO_SETTING                            16384
 
 #define RING_BUFFER_MASK                                0x0000FFFF
 #define RING_BUFFER_MASK32                              0x00007FFF /* Mask for 32-bits */
@@ -113,7 +113,7 @@ uint32_t register_list_p1[] = {
     0x09e967fdUL,  /* PACR1 (0x04) */
     0x0b0805b4UL,  /* PACR2 (0x05) */
     0x0d1027ffUL,  /* SFCTL (0x06) */
-    0x0f010700UL,  /* SADC_CTRL (0x07) */
+    0x0f010f00UL,  /* SADC_CTRL (0x07) */
     0x11000000UL,  /* CSP_I_0 (0x08) */
     0x13000000UL,  /* CSP_I_1 (0x09) */
     0x15000000UL,  /* CSP_I_2 (0x0a) */
@@ -124,25 +124,55 @@ uint32_t register_list_p1[] = {
     0x1f000b60UL,  /* CSCDS (0x0f) */
     0x2113cc51UL,  /* CS1_U_0 (0x10) */
     0x236ff41fUL,  /* CS1_U_1 (0x11) */
-    0x25000000UL,  /* CS1_U_2 (0x12) */
+    0x25704210UL,  /* CS1_U_2 (0x12) */
     0x2d000490UL,  /* CS1 (0x16) */
+    0x2f13fc51UL,  /* CS2_U_0 (0x17) */
+    0x317ff41fUL,  /* CS2_U_1 (0x18) */
+    0x33701ce7UL,  /* CS2_U_2 (0x19) */
     0x3b000480UL,  /* CS2 (0x1d) */
+    0x3d13fc51UL,  /* CS3_U_0 (0x1e) */
+    0x3f7ff41fUL,  /* CS3_U_1 (0x1f) */
+    0x41701ce7UL,  /* CS3_U_2 (0x20) */
     0x49000480UL,  /* CS3 (0x24) */
+    0x4b13fc51UL,  /* CS4_U_0 (0x25) */
+    0x4d7ff41fUL,  /* CS4_U_1 (0x26) */
+    0x4f701ce7UL,  /* CS4_U_2 (0x27) */
     0x57000480UL,  /* CS4 (0x2b) */
     0x5911be0eUL,  /* CCR0 (0x2c) */
-    0x5b45840aUL,  /* CCR1 (0x2d) */
+    0x5b567c0aUL,  /* CCR1 (0x2d) */
     0x5d01f000UL,  /* CCR2 (0x2e) */
     0x5f787e1eUL,  /* CCR3 (0x2f) */
-    0x61e71a94UL,  /* PLL1_0 (0x30) */
-    0x63000262UL,  /* PLL1_1 (0x31) */
-    0x650002b2UL,  /* PLL1_2 (0x32) */
-    0x67000080UL,  /* PLL1_3 (0x33) */
+    0x61c1ed32UL,  /* PLL1_0 (0x30) */
+    0x630001d5UL,  /* PLL1_1 (0x31) */
+    0x65000532UL,  /* PLL1_2 (0x32) */
+    0x67000100UL,  /* PLL1_3 (0x33) */
     0x69000000UL,  /* PLL1_4 (0x34) */
     0x6b000000UL,  /* PLL1_5 (0x35) */
     0x6d000000UL,  /* PLL1_6 (0x36) */
-    0x6f35cd10UL,  /* PLL1_7 (0x37) */
+    0x6f3b3d10UL,  /* PLL1_7 (0x37) */
+    0x71a2a850UL,  /* PLL2_0 (0x38) */
+    0x73000c88UL,  /* PLL2_1 (0x39) */
+    0x75000172UL,  /* PLL2_2 (0x3a) */
+    0x77000040UL,  /* PLL2_3 (0x3b) */
+    0x79000000UL,  /* PLL2_4 (0x3c) */
+    0x7b000000UL,  /* PLL2_5 (0x3d) */
+    0x7d000000UL,  /* PLL2_6 (0x3e) */
     0x7f000100UL,  /* PLL2_7 (0x3f) */
+    0x81a2a850UL,  /* PLL3_0 (0x40) */
+    0x83000c88UL,  /* PLL3_1 (0x41) */
+    0x85000172UL,  /* PLL3_2 (0x42) */
+    0x87000040UL,  /* PLL3_3 (0x43) */
+    0x89000000UL,  /* PLL3_4 (0x44) */
+    0x8b000000UL,  /* PLL3_5 (0x45) */
+    0x8d000000UL,  /* PLL3_6 (0x46) */
     0x8f000100UL,  /* PLL3_7 (0x47) */
+    0x91a2a850UL,  /* PLL4_0 (0x48) */
+    0x93000c88UL,  /* PLL4_1 (0x49) */
+    0x95000172UL,  /* PLL4_2 (0x4a) */
+    0x97000040UL,  /* PLL4_3 (0x4b) */
+    0x99000000UL,  /* PLL4_4 (0x4c) */
+    0x9b000000UL,  /* PLL4_5 (0x4d) */
+    0x9d000000UL,  /* PLL4_6 (0x4e) */
     0x9f000100UL,  /* PLL4_7 (0x4f) */
     0xad000000UL,  /* RFT1 (0x56) */
     0xb7000000UL,  /* SDFT0 (0x5b) */
@@ -369,8 +399,6 @@ cy_rslt_t radar_data_process(void)
             bgt60_ring_next_to_write++;
             bgt60_ring_next_to_write&=RING_BUFFER_MASK32;
         }
-
-        printf("TEst XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\n");
 
         while ( bgt60_ring_level >= radar_configs.num_samples_per_frame ) //when we have a full frame
         {
