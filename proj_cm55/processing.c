@@ -9,6 +9,49 @@ static cfloat32_t* doppler3; //pointer to array after second fft
 
 static float32_t win_range[P1_XENSIV_BGT60TRXX_CONF_NUM_SAMPLES_PER_CHIRP];
 
+//#define MEASURE_TIME
+
+#ifdef MEASURE_TIME
+typedef void (*ms_timer_cb_t)(uint32_t elapsed_ms);
+static volatile uint32_t g_ms_ticks = 0U;
+static volatile bool g_ms_flag = false;
+static ms_timer_cb_t g_ms_callback = 0;
+
+void SysTick_Handler(void)
+{
+    g_ms_ticks++;
+    g_ms_flag = true;
+
+    if (g_ms_callback != 0) {
+        g_ms_callback(g_ms_ticks);
+    }
+}
+
+bool ms_timer_init_systick(uint32_t cpu_hz, ms_timer_cb_t cb)
+{
+    if (cpu_hz < 1000U) {
+        return false;
+    }
+
+    g_ms_ticks = 0U;
+    g_ms_flag = false;
+    g_ms_callback = cb;
+
+    /* 1 ms reload value; SysTick is a 24-bit counter (max 0xFFFFFF) */
+    const uint32_t ticks = (cpu_hz / 1000U) - 1U;
+    if (ticks > SysTick_LOAD_RELOAD_Msk) {
+        return false;
+    }
+
+    return (SysTick_Config(ticks + 1U) == 0U);
+}
+
+uint32_t ms_timer_now(void)
+{
+    return g_ms_ticks;
+}
+#endif
+
 static void subtract_chirp_mean_f32(
     float32_t *buf,
     uint32_t samples_per_chirp,
@@ -39,6 +82,9 @@ void processing_init(struct radar_config radar_configs)
   doppler3 = calloc(radar_configs.num_samples_per_frame, sizeof(cfloat32_t));
 
   ifx_window_hamming_f32(win_range, radar_configs.samples_per_chirp);
+#ifdef MEASURE_TIME
+  ms_timer_init_systick(200000000, NULL);
+#endif
 }
 
 
@@ -110,6 +156,10 @@ static void compute_positions(struct radar_config radar_configs, float32_t* rada
 void process_radar(float32_t* radar_rx1, float32_t* radar_rx2_f32, float32_t* radar_rx3_f32, struct radar_config radar_configs)
 {
   printf("Start Proc\n");
+#ifdef MEASURE_TIME
+  uint32_t t0_ms = ms_timer_now();
+#endif
+
   subtract_chirp_mean_f32(radar_rx2_f32, radar_configs.samples_per_chirp, radar_configs.chirps_per_frame);
   subtract_chirp_mean_f32(radar_rx3_f32, radar_configs.samples_per_chirp, radar_configs.chirps_per_frame);
 
@@ -142,4 +192,9 @@ void process_radar(float32_t* radar_rx1, float32_t* radar_rx2_f32, float32_t* ra
 
   // doppler2 and doppler3 arrays are global (static) arrays -> are already available in the function
   compute_positions(radar_configs, radar_rx2_f32);
+
+#ifdef MEASURE_TIME
+  const uint32_t elapsed_ms = ms_timer_now() - t0_ms;
+  printf("processing time: %ld ms\n", elapsed_ms);  
+#endif
 }

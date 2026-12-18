@@ -22,6 +22,7 @@
 #include "cy_scb_spi.h"
 #include <math.h>
 
+#include "core_cm55.h" /* or your device header that includes CMSIS Cortex-M55 */
 #include "ifx_sensor_dsp.h"
 #include "radar_settings.h"
 
