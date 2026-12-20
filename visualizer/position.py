@@ -13,7 +13,7 @@ from serial.tools import list_ports
 
 # --- Configuration ---
 PORT = None          # Set e.g. "/dev/cu.usbmodem1103" or leave None to auto-detect
-BAUD = 115200
+BAUD = 460800 
 
 ROWS = 64            # Range bins (samples_per_chirp / 2)
 COLS = 32            # Doppler bins (chirps_per_frame)
