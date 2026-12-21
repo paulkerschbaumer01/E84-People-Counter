@@ -142,33 +142,28 @@ static void compute_positions(struct radar_config radar_configs, float32_t* rada
   const uint32_t n_range = radar_configs.samples_per_chirp / 2U;
   const uint32_t n_doppler = radar_configs.chirps_per_frame;
   const float delta_r = 3.0e8f / (2.0f * (P1_XENSIV_BGT60TRXX_CONF_END_FREQ_HZ - P1_XENSIV_BGT60TRXX_CONF_START_FREQ_HZ)); /* 0.0375 m for 4 GHz */
-  const float thresh = 250.0f; /* tune to your magnitude scale */
+  const float thresh = 270.0f; /* tune to your magnitude scale */
 
   const float c = 3.0e8f;
   const float f_center = 0.5f * (P1_XENSIV_BGT60TRXX_CONF_START_FREQ_HZ + P1_XENSIV_BGT60TRXX_CONF_END_FREQ_HZ);
   const float lambda = c / f_center;          /* ~5 mm at 60 GHz */
   const float d_ant = lambda * 0.5f;          /* ~2.5 mm spacing (half-wavelength) */
-  const float phase_offset = 0.0f;            /* calibrate later with target at 0 deg */
+  const float phase_offset = -1.2f;            /* calibrate later with target at 0 deg */
   float32_t max;
   uint32_t idx_max = 0;
 
   for (uint32_t r = 1U; r < n_range; r++) 
   {
-    max = 0;
-    for (uint32_t d = 1U; d < n_doppler; d++) {
-      uint32_t idx = r * n_doppler + d;
-      if(radar_rx2_f32[idx] > max)
-      {
-        max = radar_rx2_f32[idx];
-        idx_max = idx;
-      }
-    }
-    if (max > thresh) {
-      /* Complex interleaved data: real at 2*idx, imag at 2*idx + 1 */
-      float re2 = ((float32_t *)doppler2)[2U * idx_max];
-      float im2 = ((float32_t *)doppler2)[2U * idx_max + 1U];
-      float re3 = ((float32_t *)doppler3)[2U * idx_max];
-      float im3 = ((float32_t *)doppler3)[2U * idx_max + 1U];
+    for (uint32_t d = 1U; d < n_doppler; d++) 
+    {
+      const uint32_t idx = r * n_doppler + d;
+      if (radar_rx2_f32[idx] <= thresh) 
+        continue;
+
+      float re2 = ((float32_t *)doppler2)[2U * idx];
+      float im2 = ((float32_t *)doppler2)[2U * idx + 1U];
+      float re3 = ((float32_t *)doppler3)[2U * idx];
+      float im3 = ((float32_t *)doppler3)[2U * idx + 1U];
 
       /* Z_diff = Z2 * conj(Z3) */
       float diff_re = re2 * re3 + im2 * im3;
@@ -191,7 +186,7 @@ static void compute_positions(struct radar_config radar_configs, float32_t* rada
       float x = dist_m * sinf(theta_rad);   /* left / right */
       float y = dist_m * cosf(theta_rad);   /* forward */
 
-      heatmap_accumulate(x, y, radar_rx2_f32[idx_max]);
+      heatmap_accumulate(x, y, radar_rx2_f32[idx]);
       //printf("x=%.2f, y=%.2f\n", x, y);
       //printf("dist=%.2fm  angle=%.1fdeg  (x=%.2f, y=%.2f)\n",
       //       dist_m, theta_deg, x, y);
@@ -233,8 +228,8 @@ void process_radar(float32_t* radar_rx1, float32_t* radar_rx2_f32, float32_t* ra
     clearHeatmap();
 
     // print timing
-    printf("total processing time (for %d ms window): %u ms\n", HEATMAP_TIME_STEPS_MS, total_time_elapsed);
-    printf("processed frames: %u - avg. time per frame: %.2f\n", processed_frames, (float32_t) total_time_elapsed / processed_frames);
+    printf("total processing time (for %d ms window): %ld ms\n", HEATMAP_TIME_STEPS_MS, total_time_elapsed);
+    printf("processed frames: %ld - avg. time per frame: %.2f\n", processed_frames, (float32_t) total_time_elapsed / processed_frames);
     processed_frames = 0U;
     total_time_elapsed = 0U;
   }
