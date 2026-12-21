@@ -10,6 +10,10 @@ import numpy as np
 import matplotlib.pyplot as plt
 import serial
 from serial.tools import list_ports
+import csv
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
 
 # --- Configuration ---
 PORT = None          # Set e.g. "/dev/cu.usbmodem1103" or leave None to auto-detect
@@ -22,6 +26,9 @@ TOTAL_BINS = ROWS * COLS
 TRAIL_SIZE = 30      # Number of recent smoothed (x, y) points to keep
 MAX_RANGE = 1.5      # Initial meters scale around the sensor
 PRINT_XY = False     # Set True to also echo filtered x, y values to console
+
+RECORD_CSV = True
+RECORDINGS_DIR = Path("./recordings")
 
 # --- Noise / Spike Filtering ---
 MAX_JUMP_M = 0.80    # Reject points jumping farther than this from the last accepted point
@@ -75,20 +82,23 @@ class XYTracker:
         self.updates += 1
         return (sx, sy)
 
-    def record_line(self, line: str) -> bool:
+    def record_line(self, line: str) -> tuple[float, float, float, float, bool] | None:
         match = XY_RE.search(line)
         if not match:
-            return False
+            return None
 
         x_raw = float(match.group(1))
         y_raw = float(match.group(2))
         self.raw_recent.append((x_raw, y_raw))
 
+        prev_rejected = self.rejected_count
         sx, sy = self._accept_point(x_raw, y_raw)
+        rejected = self.rejected_count > prev_rejected
+
         if PRINT_XY:
             print(f"x={sx:.2f}, y={sy:.2f}", flush=True)
 
-        return True
+        return (x_raw, y_raw, sx, sy, rejected)
 
 
 def find_port(requested: str | None) -> str:
@@ -107,7 +117,11 @@ def find_port(requested: str | None) -> str:
     return ports[0].device
 
 
-def poll_serial(ser: serial.Serial, tracker: XYTracker) -> None:
+def poll_serial(
+    ser: serial.Serial,
+    tracker: XYTracker,
+    on_sample: Callable[[float, float, float, float, bool], None] | None = None,
+) -> None:
     """Drain available serial lines briefly so the plot stays responsive."""
     in_frame = False
     values_seen = 0
@@ -124,7 +138,10 @@ def poll_serial(ser: serial.Serial, tracker: XYTracker) -> None:
         if not line:
             continue
 
-        if tracker.record_line(line):
+        sample = tracker.record_line(line)
+        if sample is not None:
+            if on_sample is not None:
+                on_sample(*sample)
             continue
 
         if line.startswith("NEWFRAME:"):
@@ -148,7 +165,29 @@ def main() -> None:
     print(f"Opening {port} at {BAUD} baud...")
     ser = serial.Serial(port, BAUD, timeout=0.05)
     tracker = XYTracker()
+    
+    csv_file = None
+    on_sample = None
+    if RECORD_CSV:
+        RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
+        csv_path = RECORDINGS_DIR / f"{datetime.now():%Y-%m-%d_%H-%M-%S}.csv"
+        csv_file = csv_path.open("w", newline="", encoding="utf-8")
+        writer = csv.writer(csv_file)
+        writer.writerow(["timestamp", "x_raw", "y_raw", "x_smooth", "y_smooth", "rejected"])
+        print(f"Recording to {csv_path}")
 
+        #callback function for writing csv file
+        def on_sample(x_raw: float, y_raw: float, sx: float, sy: float, rejected: bool) -> None:
+            writer.writerow([
+                datetime.now().isoformat(timespec="milliseconds"),
+                x_raw,
+                y_raw,
+                round(sx, 4),
+                round(sy, 4),
+                int(rejected),
+            ])
+            csv_file.flush()
+    
     plt.ion()
     fig, ax = plt.subplots(figsize=(6.5, 6.5))
     fig.canvas.manager.set_window_title("Live X-Y Position")
@@ -190,7 +229,7 @@ def main() -> None:
         while plt.fignum_exists(fig.number):
             prev_updates = tracker.updates
             prev_rejected = tracker.rejected_count
-            poll_serial(ser, tracker)
+            poll_serial(ser, tracker, on_sample)
 
             if (tracker.updates != prev_updates or tracker.rejected_count != prev_rejected) and tracker.latest is not None:
                 xs = [pt[0] for pt in tracker.trail]
@@ -227,6 +266,8 @@ def main() -> None:
         pass
     finally:
         ser.close()
+        if csv_file is not None:
+            csv_file.close()
 
 
 if __name__ == "__main__":
