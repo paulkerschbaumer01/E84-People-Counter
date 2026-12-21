@@ -142,8 +142,8 @@ uint32_t register_list_p1[] = {
     0x5b567c0aUL,  /* CCR1 (0x2d) */
     0x5d01f000UL,  /* CCR2 (0x2e) */
     0x5f787e1eUL,  /* CCR3 (0x2f) */
-    0x61c2a498UL,  /* PLL1_0 (0x30) */
-    0x6300009cUL,  /* PLL1_1 (0x31) */
+    0x61cf524cUL,  /* PLL1_0 (0x30) */
+    0x6300004eUL,  /* PLL1_1 (0x31) */
     0x65000532UL,  /* PLL1_2 (0x32) */
     0x67000100UL,  /* PLL1_3 (0x33) */
     0x69000000UL,  /* PLL1_4 (0x34) */

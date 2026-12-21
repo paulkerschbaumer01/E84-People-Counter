@@ -52,7 +52,7 @@
 //#define HM_NX 24U
 //#define HM_NY 18U
 
-#define HEATMAP_TIME_STEPS_MS   2500   // time in milliseconds for one output frame (radar data is accumulated between two frames)
+#define HEATMAP_TIME_STEPS_MS   1000   // time in milliseconds for one output frame (radar data is accumulated between two frames)
 #define HM_PRINT_THRESHOLD 2U
 
 
