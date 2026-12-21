@@ -1,6 +1,4 @@
-
 #include "processing.h"
-
 
 static cfloat32_t* range2; //pointer to array after first fft
 static cfloat32_t* doppler2; //pointer to array after second fft
@@ -8,26 +6,30 @@ static cfloat32_t* range3; //pointer to array after first fft
 static cfloat32_t* doppler3; //pointer to array after second fft
 
 static float32_t win_range[P1_XENSIV_BGT60TRXX_CONF_NUM_SAMPLES_PER_CHIRP];
+static float g_heatmap[HM_NY * HM_NX];
 
-//#define MEASURE_TIME
-
-#ifdef MEASURE_TIME
-typedef void (*ms_timer_cb_t)(uint32_t elapsed_ms);
 static volatile uint32_t g_ms_ticks = 0U;
 static volatile bool g_ms_flag = false;
-static ms_timer_cb_t g_ms_callback = 0;
+static volatile uint8_t heatmap_timer_cb = 0U;
+
+static uint32_t total_time_elapsed = 0U;
+static uint32_t processed_frames = 0U;
+
+static void heatmap_timer()
+{
+  heatmap_timer_cb = 1U;
+}
 
 void SysTick_Handler(void)
 {
     g_ms_ticks++;
     g_ms_flag = true;
 
-    if (g_ms_callback != 0) {
-        g_ms_callback(g_ms_ticks);
-    }
+    if((g_ms_ticks % HEATMAP_TIME_STEPS_MS) == 0)
+      heatmap_timer();
 }
 
-bool ms_timer_init_systick(uint32_t cpu_hz, ms_timer_cb_t cb)
+bool ms_timer_init_systick(uint32_t cpu_hz)
 {
     if (cpu_hz < 1000U) {
         return false;
@@ -35,7 +37,6 @@ bool ms_timer_init_systick(uint32_t cpu_hz, ms_timer_cb_t cb)
 
     g_ms_ticks = 0U;
     g_ms_flag = false;
-    g_ms_callback = cb;
 
     /* 1 ms reload value; SysTick is a 24-bit counter (max 0xFFFFFF) */
     const uint32_t ticks = (cpu_hz / 1000U) - 1U;
@@ -50,7 +51,6 @@ uint32_t ms_timer_now(void)
 {
     return g_ms_ticks;
 }
-#endif
 
 static void subtract_chirp_mean_f32(
     float32_t *buf,
@@ -76,15 +76,64 @@ static void subtract_chirp_mean_f32(
 
 void processing_init(struct radar_config radar_configs)
 {
-  range2 = calloc(radar_configs.num_samples_per_frame, sizeof(cfloat32_t)); //TODO: MOVE TO FASTER MEMORY
-  range3 = calloc(radar_configs.num_samples_per_frame, sizeof(cfloat32_t)); //TODO: MOVE TO FASTER MEMORY
+  range2 = calloc(radar_configs.num_samples_per_frame, sizeof(cfloat32_t));
+  range3 = calloc(radar_configs.num_samples_per_frame, sizeof(cfloat32_t));
   doppler2 = calloc(radar_configs.num_samples_per_frame, sizeof(cfloat32_t));
   doppler3 = calloc(radar_configs.num_samples_per_frame, sizeof(cfloat32_t));
 
   ifx_window_hamming_f32(win_range, radar_configs.samples_per_chirp);
-#ifdef MEASURE_TIME
-  ms_timer_init_systick(200000000, NULL);
-#endif
+  ms_timer_init_systick(400000000);
+}
+
+
+static void heatmap_accumulate(float x, float y, float weight)
+{
+    if (x < HM_X_MIN || x >= HM_X_MAX || y < HM_Y_MIN || y >= HM_Y_MAX) {
+        return;
+    }
+    uint32_t gx = (uint32_t)(((x - HM_X_MIN) / (HM_X_MAX - HM_X_MIN)) * HM_NX);
+    uint32_t gy = (uint32_t)(((y - HM_Y_MIN) / (HM_Y_MAX - HM_Y_MIN)) * HM_NY);
+    g_heatmap[gy * HM_NX + gx] += weight;
+}
+
+static void clearHeatmap()
+{
+  for(uint32_t i = 0U; i < (HM_NY * HM_NX); i++)
+    g_heatmap[i] = 0U;
+}
+
+static void scaleHeatmap()
+{
+  float32_t max = 1;
+  float32_t scale = 0;
+  for(uint32_t i = 0U; i < (HM_NY * HM_NX); i++)
+    if(g_heatmap[i] > max)
+      max = g_heatmap[i];
+
+  scale = 100 / max;
+  for(uint32_t i = 0U; i < (HM_NY * HM_NX); i++)
+    g_heatmap[i] *= scale;
+}
+
+static void printHeatmap(void)
+{
+  printf("HM_SPARSE:%u,%u:", (unsigned int)HM_NX, (unsigned int)HM_NY);
+
+  uint32_t emitted = 0U;
+  for (uint32_t i = 0U; i < (HM_NY * HM_NX); i++)
+  {
+    const uint32_t v = (uint32_t)g_heatmap[i];
+    if (v >= HM_PRINT_THRESHOLD)
+    {
+      if (emitted > 0U)
+      {
+        printf(",");
+      }
+      printf("%u:%u", (unsigned int)i, (unsigned int)v);
+      emitted++;
+    }
+  }
+  printf("\n");
 }
 
 
@@ -93,16 +142,15 @@ static void compute_positions(struct radar_config radar_configs, float32_t* rada
   const uint32_t n_range = radar_configs.samples_per_chirp / 2U;
   const uint32_t n_doppler = radar_configs.chirps_per_frame;
   const float delta_r = 3.0e8f / (2.0f * (P1_XENSIV_BGT60TRXX_CONF_END_FREQ_HZ - P1_XENSIV_BGT60TRXX_CONF_START_FREQ_HZ)); /* 0.0375 m for 4 GHz */
-  const float thresh = 700.0f; /* tune to your magnitude scale */
+  const float thresh = 250.0f; /* tune to your magnitude scale */
 
   const float c = 3.0e8f;
   const float f_center = 0.5f * (P1_XENSIV_BGT60TRXX_CONF_START_FREQ_HZ + P1_XENSIV_BGT60TRXX_CONF_END_FREQ_HZ);
   const float lambda = c / f_center;          /* ~5 mm at 60 GHz */
   const float d_ant = lambda * 0.5f;          /* ~2.5 mm spacing (half-wavelength) */
   const float phase_offset = 0.0f;            /* calibrate later with target at 0 deg */
-  const float rad_to_deg = 180.0f / 3.14159265f;
   float32_t max;
-  uint32_t idx_max;
+  uint32_t idx_max = 0;
 
   for (uint32_t r = 1U; r < n_range; r++) 
   {
@@ -138,27 +186,23 @@ static void compute_positions(struct radar_config radar_configs, float32_t* rada
       if (s < -1.0f) s = -1.0f;
 
       float theta_rad = asinf(s);
-      float theta_deg = theta_rad * rad_to_deg;
 
       float dist_m = (float)r * delta_r;
       float x = dist_m * sinf(theta_rad);   /* left / right */
       float y = dist_m * cosf(theta_rad);   /* forward */
 
-      printf("x=%.2f, y=%.2f\n", x, y);
+      heatmap_accumulate(x, y, radar_rx2_f32[idx_max]);
+      //printf("x=%.2f, y=%.2f\n", x, y);
       //printf("dist=%.2fm  angle=%.1fdeg  (x=%.2f, y=%.2f)\n",
       //       dist_m, theta_deg, x, y);
     }
   }
-
 }
 
 // ATTENTION! radar_rxN are initialized and written in the calling function, might be NULL if not used!!!
 void process_radar(float32_t* radar_rx1, float32_t* radar_rx2_f32, float32_t* radar_rx3_f32, struct radar_config radar_configs)
 {
-  printf("Start Proc\n");
-#ifdef MEASURE_TIME
   uint32_t t0_ms = ms_timer_now();
-#endif
 
   subtract_chirp_mean_f32(radar_rx2_f32, radar_configs.samples_per_chirp, radar_configs.chirps_per_frame);
   subtract_chirp_mean_f32(radar_rx3_f32, radar_configs.samples_per_chirp, radar_configs.chirps_per_frame);
@@ -175,26 +219,23 @@ void process_radar(float32_t* radar_rx1, float32_t* radar_rx2_f32, float32_t* ra
   ifx_doppler_cfft_f32(range3, doppler3, true, win_range, radar_configs.samples_per_chirp/2, radar_configs.chirps_per_frame);
   arm_cmplx_mag_f32((float32_t*)doppler3, radar_rx3_f32, radar_configs.samples_per_chirp/2*radar_configs.chirps_per_frame);
 
-#if 0
-  #define THRESHOLD 1000U  // Tune to your noise floor (linear magnitude)
-
-  const int total_bins = (radar_configs.samples_per_chirp / 2) * radar_configs.chirps_per_frame;
-  printf("\n\nNEWFRAME:\n");
-  for (int k = 0; k < total_bins; k++) {
-      uint16_t val = (uint16_t)radar_rx2_f32[k];
-      if (val > THRESHOLD) {
-          printf("%d:%u\n", k, (unsigned)val);
-      }
-  }
-  printf("ENDFRAME\n");
-#endif
-
-
   // doppler2 and doppler3 arrays are global (static) arrays -> are already available in the function
   compute_positions(radar_configs, radar_rx2_f32);
 
-#ifdef MEASURE_TIME
-  const uint32_t elapsed_ms = ms_timer_now() - t0_ms;
-  printf("processing time: %ld ms\n", elapsed_ms);  
-#endif
+  total_time_elapsed += (ms_timer_now() - t0_ms);
+  processed_frames++;
+
+  if(heatmap_timer_cb == 1U)
+  {
+    heatmap_timer_cb = 0U;
+    scaleHeatmap();
+    printHeatmap();
+    clearHeatmap();
+
+    // print timing
+    printf("total processing time (for %d ms window): %u ms\n", HEATMAP_TIME_STEPS_MS, total_time_elapsed);
+    printf("processed frames: %u - avg. time per frame: %.2f\n", processed_frames, (float32_t) total_time_elapsed / processed_frames);
+    processed_frames = 0U;
+    total_time_elapsed = 0U;
+  }
 }
