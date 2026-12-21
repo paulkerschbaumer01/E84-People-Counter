@@ -129,7 +129,7 @@ static void printHeatmap(void)
       {
         printf(",");
       }
-      printf("%u:%u", (unsigned int)i, (unsigned int)v);
+      printf("%u:10", (unsigned int)i/*, (unsigned int)v*/);
       emitted++;
     }
   }
@@ -142,7 +142,7 @@ static void compute_positions(struct radar_config radar_configs, float32_t* rada
   const uint32_t n_range = radar_configs.samples_per_chirp / 2U;
   const uint32_t n_doppler = radar_configs.chirps_per_frame;
   const float delta_r = 3.0e8f / (2.0f * (P1_XENSIV_BGT60TRXX_CONF_END_FREQ_HZ - P1_XENSIV_BGT60TRXX_CONF_START_FREQ_HZ)); /* 0.0375 m for 4 GHz */
-  const float thresh = 270.0f; /* tune to your magnitude scale */
+  const float thresh = 300.0f; /* tune to your magnitude scale */
 
   const float c = 3.0e8f;
   const float f_center = 0.5f * (P1_XENSIV_BGT60TRXX_CONF_START_FREQ_HZ + P1_XENSIV_BGT60TRXX_CONF_END_FREQ_HZ);
@@ -186,7 +186,7 @@ static void compute_positions(struct radar_config radar_configs, float32_t* rada
       float x = dist_m * sinf(theta_rad);   /* left / right */
       float y = dist_m * cosf(theta_rad);   /* forward */
 
-      heatmap_accumulate(x, y, radar_rx2_f32[idx]);
+      heatmap_accumulate(x, y, radar_rx2_f32[idx] * exp(r * 0.13) * 0.3);
       //printf("x=%.2f, y=%.2f\n", x, y);
       //printf("dist=%.2fm  angle=%.1fdeg  (x=%.2f, y=%.2f)\n",
       //       dist_m, theta_deg, x, y);
@@ -223,7 +223,7 @@ void process_radar(float32_t* radar_rx1, float32_t* radar_rx2_f32, float32_t* ra
   if(heatmap_timer_cb == 1U)
   {
     heatmap_timer_cb = 0U;
-    scaleHeatmap();
+    //scaleHeatmap();
     printHeatmap();
     clearHeatmap();
 
