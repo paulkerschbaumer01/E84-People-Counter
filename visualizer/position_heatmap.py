@@ -15,13 +15,20 @@ from serial.tools import list_ports
 PORT = None              # Set e.g. "/dev/cu.usbmodem1103" or leave None to auto-detect
 BAUD = 460800
 
-HM_NX = 24               # Default fallback if header omitted
-HM_NY = 18
-
-HM_X_MIN = -3.0          # Meters (left/right)
-HM_X_MAX = 3.0
+HM_NX = 22               # Default fallback if header omitted
+HM_NY = 44
+HM_X_MIN = -2.75          # Meters (left/right)
+HM_X_MAX = 2.75
 HM_Y_MIN = 0.0           # Meters (forward)
-HM_Y_MAX = 4.5
+HM_Y_MAX = 11.0
+
+#HM_NX = 24               # Default fallback if header omitted
+#HM_NY = 18
+#
+#HM_X_MIN = -3.0          # Meters (left/right)
+#HM_X_MAX = 3.0
+#HM_Y_MIN = 0.0           # Meters (forward)
+#HM_Y_MAX = 4.5
 
 SMOOTH_VISUAL = True
 CMAP = "hot"

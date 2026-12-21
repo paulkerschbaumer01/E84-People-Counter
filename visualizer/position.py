@@ -19,7 +19,7 @@ from pathlib import Path
 PORT = None          # Set e.g. "/dev/cu.usbmodem1103" or leave None to auto-detect
 BAUD = 460800 
 
-ROWS = 64            # Range bins (samples_per_chirp / 2)
+ROWS = 128            # Range bins (samples_per_chirp / 2)
 COLS = 32            # Doppler bins (chirps_per_frame)
 TOTAL_BINS = ROWS * COLS
 
