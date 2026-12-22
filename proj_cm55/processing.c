@@ -15,6 +15,19 @@ static volatile uint8_t heatmap_timer_cb = 0U;
 static uint32_t total_time_elapsed = 0U;
 static uint32_t processed_frames = 0U;
 
+// #define MEASURE_TIME
+
+//#define RAW_DUMP //dumps raw radar data in binary over uart
+// #define FRAME_DUMP //dumps entire frame in binary over uart
+// #define MAX_PRINT //prints detected peaks in ascii over uart 
+
+#include "cybsp.h"
+
+static void debug_uart_write_raw(const uint8_t *data, uint32_t len)
+{
+    Cy_SCB_UART_PutArrayBlocking(CYBSP_DEBUG_UART_HW, (void *)data, len);
+}
+
 static void heatmap_timer()
 {
   heatmap_timer_cb = 1U;
@@ -204,13 +217,21 @@ void process_radar(float32_t* radar_rx1, float32_t* radar_rx2_f32, float32_t* ra
 {
   uint32_t t0_ms = ms_timer_now();
 
+  //output all radar data in binary over uart
+  #ifdef RAW_DUMP
+    static const uint8_t sync[4] = {'R', 'D', 'M', 'P'};
+    uint32_t bytes = radar_configs.samples_per_chirp
+                   * radar_configs.chirps_per_frame
+                   * sizeof(float32_t);
+    debug_uart_write_raw(sync, 4);
+    debug_uart_write_raw((const uint8_t *)radar_rx2_f32, bytes);
+    debug_uart_write_raw((const uint8_t *)radar_rx3_f32, bytes);
+    return;
+  #endif
+
   subtract_chirp_mean_f32(radar_rx2_f32, radar_configs.samples_per_chirp, radar_configs.chirps_per_frame);
   subtract_chirp_mean_f32(radar_rx3_f32, radar_configs.samples_per_chirp, radar_configs.chirps_per_frame);
 
-  /* ifx_range_fft_f32: Input = radar data; Output = array[samples_per_cherp/2] with magnitude of reflection of distance i*deltaR (deltaR = c/(2*deltaFrequency))
-    * Problem: reflections from every (static) object
-    * Solution: doppler_cfft to detect motion 
-  */
   ifx_range_fft_f32(radar_rx2_f32, range2, true, win_range, radar_configs.samples_per_chirp, radar_configs.chirps_per_frame);
   ifx_doppler_cfft_f32(range2, doppler2, true, win_range, radar_configs.samples_per_chirp/2, radar_configs.chirps_per_frame);
   arm_cmplx_mag_f32((float32_t*)doppler2, radar_rx2_f32, radar_configs.samples_per_chirp/2*radar_configs.chirps_per_frame);
@@ -218,6 +239,19 @@ void process_radar(float32_t* radar_rx1, float32_t* radar_rx2_f32, float32_t* ra
   ifx_range_fft_f32(radar_rx3_f32, range3, true, win_range, radar_configs.samples_per_chirp, radar_configs.chirps_per_frame);
   ifx_doppler_cfft_f32(range3, doppler3, true, win_range, radar_configs.samples_per_chirp/2, radar_configs.chirps_per_frame);
   arm_cmplx_mag_f32((float32_t*)doppler3, radar_rx3_f32, radar_configs.samples_per_chirp/2*radar_configs.chirps_per_frame);
+
+  //output fft data in binary over uart
+  #ifdef FRAME_DUMP
+    static const uint8_t sync[4] = {'F', 'D', 'M', 'P'};
+    uint32_t bytes = (radar_configs.samples_per_chirp / 2U)
+                  * radar_configs.chirps_per_frame
+                  * sizeof(cfloat32_t);
+    debug_uart_write_raw(sync, 4);
+    debug_uart_write_raw((const uint8_t *)doppler2, bytes);
+    debug_uart_write_raw((const uint8_t *)doppler3, bytes);
+    return;
+  #endif
+
 
   // doppler2 and doppler3 arrays are global (static) arrays -> are already available in the function
   compute_positions(radar_configs, radar_rx2_f32);
