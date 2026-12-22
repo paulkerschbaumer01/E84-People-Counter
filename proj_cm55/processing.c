@@ -142,7 +142,7 @@ static void compute_positions(struct radar_config radar_configs, float32_t* rada
   const uint32_t n_range = radar_configs.samples_per_chirp / 2U;
   const uint32_t n_doppler = radar_configs.chirps_per_frame;
   const float delta_r = 3.0e8f / (2.0f * (P1_XENSIV_BGT60TRXX_CONF_END_FREQ_HZ - P1_XENSIV_BGT60TRXX_CONF_START_FREQ_HZ)); /* 0.0375 m for 4 GHz */
-  const float thresh = 300.0f; /* tune to your magnitude scale */
+  const float thresh = 2000.0f; /* tune to your magnitude scale */
 
   const float c = 3.0e8f;
   const float f_center = 0.5f * (P1_XENSIV_BGT60TRXX_CONF_START_FREQ_HZ + P1_XENSIV_BGT60TRXX_CONF_END_FREQ_HZ);
@@ -152,12 +152,17 @@ static void compute_positions(struct radar_config radar_configs, float32_t* rada
   float32_t max;
   uint32_t idx_max = 0;
 
-  for (uint32_t r = 1U; r < n_range; r++) 
+  // 27 for ~ 8m
+  for (uint32_t r = 1U; r < 27 /*n_range*/; r++) 
   {
+    const float32_t factor = exp(r * 0.13) * 0.3;
     for (uint32_t d = 1U; d < n_doppler; d++) 
     {
       const uint32_t idx = r * n_doppler + d;
-      if (radar_rx2_f32[idx] <= thresh) 
+     
+      //printf("test\n");
+      //printf("exp: %.2f\n", factor);
+      if ((float32_t)(radar_rx2_f32[idx] * factor) <= thresh) 
         continue;
 
       float re2 = ((float32_t *)doppler2)[2U * idx];
@@ -186,7 +191,7 @@ static void compute_positions(struct radar_config radar_configs, float32_t* rada
       float x = dist_m * sinf(theta_rad);   /* left / right */
       float y = dist_m * cosf(theta_rad);   /* forward */
 
-      heatmap_accumulate(x, y, radar_rx2_f32[idx] * exp(r * 0.13) * 0.3);
+      heatmap_accumulate(x, y, radar_rx2_f32[idx] * factor/* * exp(r * 0.13) * 0.3*/);
       //printf("x=%.2f, y=%.2f\n", x, y);
       //printf("dist=%.2fm  angle=%.1fdeg  (x=%.2f, y=%.2f)\n",
       //       dist_m, theta_deg, x, y);
