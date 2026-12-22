@@ -400,6 +400,7 @@ cy_rslt_t radar_data_process(void)
             bgt60_ring_next_to_write&=RING_BUFFER_MASK32;
         }
 
+        xensiv_bgt60trxx_start_frame(p_device, false);
         while ( bgt60_ring_level >= radar_configs.num_samples_per_frame ) //when we have a full frame
         {
             //reading out the frame from the ring buffer
@@ -431,6 +432,17 @@ cy_rslt_t radar_data_process(void)
             
 
         }
+        
+        /* 2. Drop partial samples in BOTH hardware FIFO and software ring buffer */
+        xensiv_bgt60trxx_soft_reset(p_device, XENSIV_BGT60TRXX_RESET_FIFO);
+        bgt60_ring_next_to_write = 0;
+        bgt60_ring_next_to_read = 0;
+        bgt60_ring_level = 0;
+        data_available = false;
+
+        /* 3. Re-enable framing cleanly */
+        xensiv_bgt60trxx_start_frame(p_device, true);
+
     }
     return 0;
 }

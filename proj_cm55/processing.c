@@ -1,4 +1,3 @@
-
 #include "processing.h"
 
 
@@ -9,7 +8,18 @@ static cfloat32_t* doppler3; //pointer to array after second fft
 
 static float32_t win_range[P1_XENSIV_BGT60TRXX_CONF_NUM_SAMPLES_PER_CHIRP];
 
-//#define MEASURE_TIME
+// #define MEASURE_TIME
+
+#define RAW_DUMP //dumps raw radar data in binary over uart
+// #define FRAME_DUMP //dumps entire frame in binary over uart
+// #define MAX_PRINT //prints detected peaks in ascii over uart 
+
+#include "cybsp.h"
+
+static void debug_uart_write_raw(const uint8_t *data, uint32_t len)
+{
+    Cy_SCB_UART_PutArrayBlocking(CYBSP_DEBUG_UART_HW, (void *)data, len);
+}
 
 #ifdef MEASURE_TIME
 typedef void (*ms_timer_cb_t)(uint32_t elapsed_ms);
@@ -155,18 +165,26 @@ static void compute_positions(struct radar_config radar_configs, float32_t* rada
 // ATTENTION! radar_rxN are initialized and written in the calling function, might be NULL if not used!!!
 void process_radar(float32_t* radar_rx1, float32_t* radar_rx2_f32, float32_t* radar_rx3_f32, struct radar_config radar_configs)
 {
-  printf("Start Proc\n");
-#ifdef MEASURE_TIME
-  uint32_t t0_ms = ms_timer_now();
-#endif
+  // printf("Start Proc\n");
+  #ifdef MEASURE_TIME
+    uint32_t t0_ms = ms_timer_now();
+  #endif
+
+  //output all radar data in binary over uart
+  #ifdef RAW_DUMP
+    static const uint8_t sync[4] = {'R', 'D', 'M', 'P'};
+    uint32_t bytes = radar_configs.samples_per_chirp
+                   * radar_configs.chirps_per_frame
+                   * sizeof(float32_t);
+    debug_uart_write_raw(sync, 4);
+    debug_uart_write_raw((const uint8_t *)radar_rx2_f32, bytes);
+    debug_uart_write_raw((const uint8_t *)radar_rx3_f32, bytes);
+    return;
+  #endif
 
   subtract_chirp_mean_f32(radar_rx2_f32, radar_configs.samples_per_chirp, radar_configs.chirps_per_frame);
   subtract_chirp_mean_f32(radar_rx3_f32, radar_configs.samples_per_chirp, radar_configs.chirps_per_frame);
 
-  /* ifx_range_fft_f32: Input = radar data; Output = array[samples_per_cherp/2] with magnitude of reflection of distance i*deltaR (deltaR = c/(2*deltaFrequency))
-    * Problem: reflections from every (static) object
-    * Solution: doppler_cfft to detect motion 
-  */
   ifx_range_fft_f32(radar_rx2_f32, range2, true, win_range, radar_configs.samples_per_chirp, radar_configs.chirps_per_frame);
   ifx_doppler_cfft_f32(range2, doppler2, true, win_range, radar_configs.samples_per_chirp/2, radar_configs.chirps_per_frame);
   arm_cmplx_mag_f32((float32_t*)doppler2, radar_rx2_f32, radar_configs.samples_per_chirp/2*radar_configs.chirps_per_frame);
@@ -175,23 +193,23 @@ void process_radar(float32_t* radar_rx1, float32_t* radar_rx2_f32, float32_t* ra
   ifx_doppler_cfft_f32(range3, doppler3, true, win_range, radar_configs.samples_per_chirp/2, radar_configs.chirps_per_frame);
   arm_cmplx_mag_f32((float32_t*)doppler3, radar_rx3_f32, radar_configs.samples_per_chirp/2*radar_configs.chirps_per_frame);
 
-#if 0
-  #define THRESHOLD 1000U  // Tune to your noise floor (linear magnitude)
-
-  const int total_bins = (radar_configs.samples_per_chirp / 2) * radar_configs.chirps_per_frame;
-  printf("\n\nNEWFRAME:\n");
-  for (int k = 0; k < total_bins; k++) {
-      uint16_t val = (uint16_t)radar_rx2_f32[k];
-      if (val > THRESHOLD) {
-          printf("%d:%u\n", k, (unsigned)val);
-      }
-  }
-  printf("ENDFRAME\n");
-#endif
+  //output fft data in binary over uart
+  #ifdef FRAME_DUMP
+    static const uint8_t sync[4] = {'F', 'D', 'M', 'P'};
+    uint32_t bytes = (radar_configs.samples_per_chirp / 2U)
+                  * radar_configs.chirps_per_frame
+                  * sizeof(cfloat32_t);
+    debug_uart_write_raw(sync, 4);
+    debug_uart_write_raw((const uint8_t *)doppler2, bytes);
+    debug_uart_write_raw((const uint8_t *)doppler3, bytes);
+    return;
+  #endif
 
 
-  // doppler2 and doppler3 arrays are global (static) arrays -> are already available in the function
-  compute_positions(radar_configs, radar_rx2_f32);
+  #ifdef MAX_PRINT
+    // doppler2 and doppler3 arrays are global (static) arrays -> are already available in the function
+    compute_positions(radar_configs, radar_rx2_f32);
+  #endif
 
 #ifdef MEASURE_TIME
   const uint32_t elapsed_ms = ms_timer_now() - t0_ms;
